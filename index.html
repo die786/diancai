@@ -238,6 +238,7 @@ main.no-scroll{overflow:hidden;}
 .dragging{opacity:.72;background:#fff8f2;box-shadow:0 6px 18px rgba(0,0,0,.14);border-radius:10px;}
 .sort-hint{font-size:11.5px;color:var(--muted);padding:0 14px 12px;line-height:1.7;}
 .sync-dot{display:inline-block;margin-top:5px;font-size:10.5px;color:#ff8a3d;background:rgba(255,138,61,.13);padding:2px 8px;border-radius:8px;font-weight:600;}
+.sync-dot.done{color:#0aa06e;background:rgba(10,160,110,.12);}
 .sync-dot[hidden]{display:none;}
 .sec{padding:14px 12px 0;}
 .sec-title{font-size:13px;font-weight:700;color:#5b6470;margin:0 2px 10px;display:flex;align-items:center;justify-content:space-between;}
@@ -590,14 +591,25 @@ async function loadState(){
   if (typeof S.seq !== "number") S.seq = 1;
 }
 
-function updateSyncDot(){
+let syncDoneTimer = null;
+function setSyncState(state){
   const el = $("#syncDot");
-  if (el) el.hidden = !dirty;
+  if (!el) return;
+  clearTimeout(syncDoneTimer);
+  if (state === "dirty"){
+    el.hidden = false; el.className = "sync-dot"; el.textContent = "● 有改动待同步";
+  } else if (state === "syncing"){
+    el.hidden = false; el.className = "sync-dot"; el.textContent = "⟳ 正在同步…";
+  } else if (state === "done"){
+    el.hidden = false; el.className = "sync-dot done"; el.textContent = "✓ 已同步";
+    syncDoneTimer = setTimeout(()=>{ el.hidden = true; }, 2600);
+  } else {
+    el.hidden = true;
+  }
 }
 
 function persist(markDirty){
-  if (markDirty !== false) dirty = true;
-  updateSyncDot();
+  if (markDirty !== false){ dirty = true; setSyncState("dirty"); }
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async ()=>{
     try {
@@ -1240,6 +1252,7 @@ function shareBase(){
 async function publishMenu(silent){
   if (!S.dishes.length){ toast("菜单还是空的，先加点菜吧"); return; }
   if (!silent) toast("正在发布…");
+  setSyncState("syncing");
   try {
     const publishedAt = Date.now();
     const payload = JSON.stringify({
@@ -1261,7 +1274,7 @@ async function publishMenu(silent){
     } catch(e){}
     S.publishedAt = publishedAt;
     dirty = false;
-    updateSyncDot();
+    setSyncState("done");
     // 固定分享链接（不带参数，打开即自动拉最新）
     S.shareLink = shareBase();
     persist(false);
@@ -1271,6 +1284,7 @@ async function publishMenu(silent){
     return true;
   } catch(e){
     toast(silent ? "自动同步失败，请检查网络" : ("发布失败：" + e.message));
+    setSyncState("dirty");
     return false;
   }
 }
@@ -1302,7 +1316,7 @@ async function syncMenuFromCloud(silent){
     S.publishedAt = remoteAt;
     Object.keys(S.cart).forEach(id=>{ if (!dishOf(id)) delete S.cart[id]; });
     dirty = false;
-    updateSyncDot();
+    setSyncState("");
     persist(false);
     renderAll();
     fillSettings();
