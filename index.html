@@ -103,6 +103,14 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior
   position:absolute;top:8px;left:8px;background:rgba(255,69,0,.92);color:#fff;font-size:10px;
   padding:3px 7px;border-radius:8px;font-weight:600;letter-spacing:.5px;
 }
+.sold-tag{
+  position:absolute;top:8px;left:8px;background:rgba(58,64,73,.88);color:#fff;font-size:10px;
+  padding:3px 7px;border-radius:8px;font-weight:600;letter-spacing:.5px;z-index:2;
+}
+.dish.out .dish-img{filter:grayscale(1) brightness(.9);}
+.dish.out .dish-img::after{content:"";position:absolute;inset:0;background:rgba(255,255,255,.18);}
+.dish.out .dish-name{color:#98a0aa;}
+.add-btn.off{background:#cdd2d9;box-shadow:none;color:#fff;font-size:14px;}
 .dish-body{padding:9px 10px 11px;display:flex;flex-direction:column;gap:3px;flex:1;}
 .dish-name{font-size:14px;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .dish-desc{font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:15px;}
@@ -270,6 +278,11 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior
   opacity:0;pointer-events:none;transition:.25s;z-index:200;max-width:80vw;text-align:center;
 }
 .toast.show{opacity:1;transform:translate(-50%,0);}
+#pullHint{
+  position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 68px);transform:translate(-50%,-12px);
+  background:rgba(28,32,38,.92);color:#fff;font-size:12.5px;padding:7px 15px;border-radius:999px;
+  opacity:0;pointer-events:none;transition:opacity .18s, transform .18s;z-index:90;white-space:nowrap;
+}
 
 /* segmented */
 .seg{display:flex;background:#f2f4f7;border-radius:11px;padding:3px;margin:12px;}
@@ -379,8 +392,9 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior
         </div>
         <div class="row" style="margin-top:10px">
           <button class="btn ghost" data-act="copy-share">复制链接</button>
-          <button class="btn ghost" data-act="open-share">打开预览</button>
+          <button class="btn ghost" data-act="pull-menu">🔄 拉取最新菜单</button>
         </div>
+        <div class="hint" style="margin-top:10px">发布后链接永久不变；对方打开页面会自动拉取最新菜单。</div>
         <div class="field" style="margin-top:16px;margin-bottom:0">
           <label>从链接加载菜单</label>
           <input id="loadLink" placeholder="粘贴别人分享的链接">
@@ -470,6 +484,8 @@ function defaultState(){
     cart: {},
     orders: [],
     deletedOrders: [],
+    shareLink: "",
+    publishedAt: 0,
     cloud: {key:"", bin:""},
     seq: 1
   };
@@ -518,6 +534,7 @@ async function loadState(){
   if (!Array.isArray(S.deletedOrders)) S.deletedOrders = [];
   if (!S.cloud) S.cloud = {key:"", bin:""};
   if (typeof S.shareLink !== "string") S.shareLink = "";
+  if (typeof S.publishedAt !== "number") S.publishedAt = 0;
   if (typeof S.seq !== "number") S.seq = 1;
 }
 
@@ -587,24 +604,35 @@ function renderCats(){
 function dishCard(d){
   const c = catOf(d.cat);
   const qty = S.cart[d.id] || 0;
+  const out = !!d.soldOut;
   const imgHtml = d.img
     ? `<img src="${d.img}" alt="${esc(d.name)}" loading="lazy">`
     : `<span class="ph">${esc((c&&c.emoji)||"🍽️")}</span>`;
+  let badge = "";
+  if (out) badge = `<span class="sold-tag">售罄</span>`;
+  else if (d.hot) badge = `<span class="hot-tag">招牌</span>`;
+  let footHtml;
+  if (out){
+    footHtml = `<div class="price" style="opacity:.4"><small>¥</small>${Number(d.price)||0}</div>
+                <button class="add-btn off" data-act="sold-hint">✕</button>`;
+  } else if (qty > 0){
+    footHtml = `<div class="qty-in-card">
+               <button class="step-btn minus" data-act="dec" data-id="${d.id}">−</button>
+               <span>${qty}</span>
+               <button class="step-btn" data-act="inc" data-id="${d.id}">+</button>
+             </div>`;
+  } else {
+    footHtml = `<button class="add-btn" data-act="inc" data-id="${d.id}">+</button>`;
+  }
   return `
-  <div class="dish">
-    <div class="dish-img">${imgHtml}${d.hot?`<span class="hot-tag">招牌</span>`:""}</div>
+  <div class="dish${out?' out':''}">
+    <div class="dish-img">${imgHtml}${badge}</div>
     <div class="dish-body">
       <div class="dish-name">${esc(d.name)}</div>
       <div class="dish-desc">${esc(d.desc||"")}</div>
       <div class="dish-foot">
         <div class="price"><small>¥</small>${Number(d.price)||0}</div>
-        ${qty>0
-          ? `<div class="qty-in-card">
-               <button class="step-btn minus" data-act="dec" data-id="${d.id}">−</button>
-               <span>${qty}</span>
-               <button class="step-btn" data-act="inc" data-id="${d.id}">+</button>
-             </div>`
-          : `<button class="add-btn" data-act="inc" data-id="${d.id}">+</button>`}
+        ${footHtml}
       </div>
     </div>
   </div>`;
@@ -741,9 +769,10 @@ function renderManage(){
         <div class="mrow">
           <div class="mi">${d.img?`<img src="${d.img}" alt="">`:`<span>${esc(c.emoji||"🍽️")}</span>`}</div>
           <div class="mm">
-            <div class="mt">${esc(d.name)}${d.hot?` <span style="color:#ff4d00;font-size:10px">招牌</span>`:""}</div>
+            <div class="mt">${esc(d.name)}${d.hot?` <span style="color:#ff4d00;font-size:10px">招牌</span>`:""}${d.soldOut?` <span style="color:#8a919b;font-size:10px">售罄</span>`:""}</div>
             <div class="ms">${money(d.price)}${d.desc?" · "+esc(d.desc):""}</div>
           </div>
+          <button class="icon-btn" data-act="toggle-sold" data-id="${d.id}" title="切换售罄">${d.soldOut?'🔴':'🟢'}</button>
           <button class="icon-btn" data-act="edit-dish" data-id="${d.id}">✏️</button>
           <button class="icon-btn del" data-act="del-dish" data-id="${d.id}">🗑</button>
         </div>`).join("") + `</div>`;
@@ -753,7 +782,8 @@ function renderManage(){
       html += `<div class="mcard">` + orphan.map(d=>`
         <div class="mrow">
           <div class="mi"><span>🍽️</span></div>
-          <div class="mm"><div class="mt">${esc(d.name)}</div><div class="ms">${money(d.price)} · 未分类</div></div>
+          <div class="mm"><div class="mt">${esc(d.name)}${d.soldOut?` <span style="color:#8a919b;font-size:10px">售罄</span>`:""}</div><div class="ms">${money(d.price)} · 未分类</div></div>
+          <button class="icon-btn" data-act="toggle-sold" data-id="${d.id}" title="切换售罄">${d.soldOut?'🔴':'🟢'}</button>
           <button class="icon-btn" data-act="edit-dish" data-id="${d.id}">✏️</button>
           <button class="icon-btn del" data-act="del-dish" data-id="${d.id}">🗑</button>
         </div>`).join("") + `</div>`;
@@ -774,7 +804,7 @@ function fillSettings(){
   $("#setShop").value = S.shop || "";
   $("#setSub").value = S.sub || "";
   const sl = $("#shareLink");
-  if (sl) sl.value = S.shareLink || "";
+  if (sl) sl.value = S.shareLink || shareBase();
   $("#shopTitle").textContent = "🍽️ " + (S.shop || "我的菜单");
   $("#shopSub").textContent = S.sub || "";
 }
@@ -1043,20 +1073,75 @@ function shareBase(){
   return location.href.split("?")[0].split("#")[0];
 }
 
-async function publishMenu(){
+async function publishMenu(silent){
   if (!S.dishes.length){ toast("菜单还是空的，先加点菜吧"); return; }
-  toast("正在发布…");
+  if (!silent) toast("正在发布…");
   try {
-    const blob = new Blob([menuPayload()], { type: "text/plain" });
-    const url = await uploadToCloud(blob, "menu_" + Date.now() + ".txt");
-    const link = shareBase() + "?m=" + encodeURIComponent(url);
-    S.shareLink = link;
+    const publishedAt = Date.now();
+    const payload = JSON.stringify({
+      v: 1,
+      shop: S.shop,
+      sub: S.sub,
+      categories: S.categories,
+      dishes: S.dishes,
+      publishedAt
+    });
+    const blob = new Blob([payload], { type: "text/plain" });
+    const url = await uploadToCloud(blob, "menu_" + publishedAt + ".txt");
+    try {
+      await fetch(NTFY.base + "/" + NTFY.menuTopic, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: url
+      });
+    } catch(e){}
+    S.publishedAt = publishedAt;
+    // 固定分享链接（不带参数，打开即自动拉最新）
+    S.shareLink = shareBase();
     persist();
     const sl = $("#shareLink");
-    if (sl) sl.value = link;
-    toast("发布成功，链接已生成 ✓");
+    if (sl) sl.value = S.shareLink;
+    if (!silent) toast("发布成功，已同步 ✓");
+    return true;
   } catch(e){
-    toast("发布失败：" + e.message);
+    if (!silent) toast("发布失败：" + e.message);
+    return false;
+  }
+}
+
+async function syncMenuFromCloud(silent){
+  try {
+    const r = await fetch(NTFY.base + "/" + NTFY.menuTopic + "/json?poll=1&since=all", { cache: "no-store" });
+    if (!r.ok) return false;
+    const txt = await r.text();
+    let lastUrl = "";
+    txt.split("\n").forEach(line=>{
+      line = line.trim();
+      if (!line) return;
+      try {
+        const ev = JSON.parse(line);
+        if (ev && ev.event === "message" && ev.message) lastUrl = String(ev.message).trim();
+      } catch(e){}
+    });
+    if (!/^https?:\/\//.test(lastUrl)) return false;
+    const resp = await fetch(lastUrl, { cache: "no-store" });
+    const data = await resp.json();
+    if (!data || !Array.isArray(data.dishes)) return false;
+    const remoteAt = Number(data.publishedAt) || 0;
+    if (remoteAt && remoteAt <= (S.publishedAt || 0)) return false;
+    S.categories = data.categories || S.categories;
+    S.dishes = data.dishes;
+    S.shop = data.shop || S.shop;
+    S.sub = data.sub || S.sub;
+    S.publishedAt = remoteAt;
+    Object.keys(S.cart).forEach(id=>{ if (!dishOf(id)) delete S.cart[id]; });
+    persist();
+    renderAll();
+    fillSettings();
+    if (!silent) toast("菜单已更新到最新版 ✓");
+    return true;
+  } catch(e){
+    return false;
   }
 }
 
@@ -1079,6 +1164,7 @@ async function loadMenuFromLink(link){
     S.dishes = data.dishes;
     S.shop = data.shop || S.shop;
     S.sub = data.sub || S.sub;
+    if (data.publishedAt) S.publishedAt = Number(data.publishedAt) || S.publishedAt;
     S.cart = {};
     persist();
     renderAll();
@@ -1092,7 +1178,7 @@ async function loadMenuFromLink(link){
 }
 
 /* ================= 订单共享（实时通道） ================= */
-const NTFY = { base: "https://ntfy.sh", topic: "diancai_die786_k7p2x9" };
+const NTFY = { base: "https://ntfy.sh", topic: "diancai_die786_k7p2x9", menuTopic: "diancai_menu_die786_k7p2x9" };
 
 async function publishOrder(order){
   try{
@@ -1166,6 +1252,8 @@ document.addEventListener("click", async (e)=>{
 
     case "inc": {
       const id = el.dataset.id;
+      const dd = dishOf(id);
+      if (dd && dd.soldOut){ toast("这道菜已售罄"); break; }
       S.cart[id] = (S.cart[id] || 0) + 1;
       persist();
       if (curTab === "home") { renderDishes(); }
@@ -1276,10 +1364,15 @@ document.addEventListener("click", async (e)=>{
       } else fallbackCopy(v, ()=>toast("链接已复制"));
       break;
     }
-    case "open-share": {
-      const v = S.shareLink || "";
-      if (!v){ toast("先发布一次菜单"); break; }
-      window.open(v, "_blank");
+    case "pull-menu": syncMenuFromCloud(false); break;
+    case "sold-hint": toast("这道菜今天卖完了"); break;
+    case "toggle-sold": {
+      const d = dishOf(el.dataset.id);
+      if (!d) break;
+      d.soldOut = !d.soldOut;
+      persist(); renderAll();
+      toast(d.soldOut ? "已标记售罄，正在同步…" : "已恢复供应，正在同步…");
+      publishMenu(true);
       break;
     }
     case "load-share": {
@@ -1406,9 +1499,67 @@ function renderAll(){
   switchTab("home");
   if (loadedShare) setTimeout(()=> toast("已加载分享菜单，可直接点菜"), 400);
 
+  // 后台自动同步云端最新菜单
+  setTimeout(()=> syncMenuFromCloud(true), 800);
+
+  // 下拉刷新
+  try { setupPullRefresh(); } catch(e){}
+
   // 生成桌面图标（添加到主屏幕时更美观）
   try { setupIcon(); } catch(e){}
 })();
+
+function setupPullRefresh(){
+  const el = $("#main");
+  if (!el) return;
+  const hint = document.createElement("div");
+  hint.id = "pullHint";
+  hint.textContent = "下拉刷新菜单";
+  document.body.appendChild(hint);
+
+  let startY = 0, dist = 0, active = false, busy = false;
+
+  el.addEventListener("touchstart", (e)=>{
+    if (busy) return;
+    if (el.scrollTop <= 0 && e.touches.length === 1){
+      startY = e.touches[0].clientY;
+      active = true;
+      dist = 0;
+    }
+  }, { passive: true });
+
+  el.addEventListener("touchmove", (e)=>{
+    if (!active) return;
+    dist = e.touches[0].clientY - startY;
+    if (dist <= 0) return;
+    const d = Math.min(dist, 80);
+    hint.style.opacity = String(Math.min(d / 55, 1));
+    hint.style.transform = "translate(-50%, " + (d * 0.35) + "px)";
+    hint.textContent = d > 55 ? "松开刷新" : "下拉刷新菜单";
+  }, { passive: true });
+
+  el.addEventListener("touchend", async ()=>{
+    if (!active) return;
+    active = false;
+    if (dist > 55){
+      busy = true;
+      hint.textContent = "正在同步…";
+      hint.style.opacity = "1";
+      try {
+        const changed = await syncMenuFromCloud(true);
+        await syncOrders(false);
+        renderAll();
+        toast(changed ? "菜单已更新 ✓" : "已是最新");
+      } catch(e){
+        toast("同步失败，请检查网络");
+      }
+      busy = false;
+    }
+    dist = 0;
+    hint.style.opacity = "0";
+    hint.style.transform = "translate(-50%, -12px)";
+  });
+}
 
 function setupIcon(){
   const size = 192;
