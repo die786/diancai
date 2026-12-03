@@ -740,7 +740,7 @@ function dishRow(d){
     <div class="dr-img">${imgHtml}</div>
     <div class="dr-main">
       <div class="dr-name">${esc(d.name)}${tags}</div>
-      <div class="dr-desc">${esc(d.desc||"")}</div>
+      <div class="dr-desc">月售 ${Number(d.sold)||0}${d.desc ? " · " + esc(d.desc) : ""}</div>
       <div class="dr-foot">${foot}</div>
     </div>
   </div>`;
@@ -883,7 +883,7 @@ function renderManage(){
           <div class="mi">${d.img?`<img src="${d.img}" alt="">`:`<span>${esc(c.emoji||"🍽️")}</span>`}</div>
           <div class="mm">
             <div class="mt">${esc(d.name)}${d.hot?` <span style="color:#ff4d00;font-size:10px">招牌</span>`:""}${d.soldOut?` <span style="color:#8a919b;font-size:10px">售罄</span>`:""}</div>
-            <div class="ms">${money(d.price)}${d.desc?" · "+esc(d.desc):""}</div>
+            <div class="ms">${money(d.price)} · 月售 ${Number(d.sold)||0}${d.desc?" · "+esc(d.desc):""}</div>
           </div>
           <button class="icon-btn" data-act="toggle-sold" data-id="${d.id}" title="切换售罄">${d.soldOut?'🔴':'🟢'}</button>
           <button class="icon-btn" data-act="edit-dish" data-id="${d.id}">✏️</button>
@@ -1255,13 +1255,19 @@ function confirmOrder(){
     ts: now.getTime(),
     timeStr: `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")} ${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")}`,
     table, note,
-    items: items.map(it=> ({ name: it.dish.name, price: Number(it.dish.price||0), qty: it.qty })),
+    items: items.map(it=> ({ id: it.dish.id, name: it.dish.name, price: Number(it.dish.price||0), qty: it.qty })),
     total: cartTotal(),
     status: "已下单"
   };
+  // 结算即累计月售
+  items.forEach(it=>{
+    const dd = dishOf(it.dish.id);
+    if (dd) dd.sold = (Number(dd.sold) || 0) + it.qty;
+  });
   S.orders.unshift(order);
   S.cart = {};
   persist();
+  publishMenu(true);
   publishOrder(order);
   closeSheet();
   renderAll();
