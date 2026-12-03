@@ -237,7 +237,8 @@ main.no-scroll{overflow:hidden;}
 .drag-handle{flex:0 0 auto;padding:6px 3px;color:#c2c8d0;font-size:15px;letter-spacing:1px;touch-action:none;user-select:none;cursor:grab;}
 .dragging{opacity:.72;background:#fff8f2;box-shadow:0 6px 18px rgba(0,0,0,.14);border-radius:10px;}
 .sort-hint{font-size:11.5px;color:var(--muted);padding:0 14px 12px;line-height:1.7;}
-.sync-row{padding:10px 14px 12px;}
+.sync-dot{display:inline-block;margin-top:5px;font-size:10.5px;color:#ff8a3d;background:rgba(255,138,61,.13);padding:2px 8px;border-radius:8px;font-weight:600;}
+.sync-dot[hidden]{display:none;}
 .sec{padding:14px 12px 0;}
 .sec-title{font-size:13px;font-weight:700;color:#5b6470;margin:0 2px 10px;display:flex;align-items:center;justify-content:space-between;}
 .mcard{background:#fff;border-radius:16px;padding:6px 0;box-shadow:0 1px 4px rgba(16,24,40,.05);margin-bottom:12px;overflow:hidden;}
@@ -343,6 +344,7 @@ main.no-scroll{overflow:hidden;}
     <div>
       <div class="hd-title" id="shopTitle">🍽️ 小艺私房菜</div>
       <div class="hd-sub" id="shopSub">今天想吃点什么？</div>
+      <span class="sync-dot" id="syncDot" hidden>● 未同步</span>
     </div>
     <button class="hd-cart" data-act="tab" data-tab="cart">
       <svg viewBox="0 0 24 24"><circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/><path d="M2 3h3l2.4 12h11L21 7H6"/></svg>
@@ -412,7 +414,6 @@ main.no-scroll{overflow:hidden;}
         <div class="sec-title"><span>分类（长按拖动排序）</span></div>
         <div class="mcard" id="catManage"></div>
         <button class="btn ghost block" data-act="add-cat">＋ 新增分类</button>
-        <button class="btn primary block" data-act="confirm-sync" style="margin-top:10px">✓ 确定同步</button>
       </div>
     </div>
   </section>
@@ -589,7 +590,14 @@ async function loadState(){
   if (typeof S.seq !== "number") S.seq = 1;
 }
 
-function persist(){
+function updateSyncDot(){
+  const el = $("#syncDot");
+  if (el) el.hidden = !dirty;
+}
+
+function persist(markDirty){
+  if (markDirty !== false) dirty = true;
+  updateSyncDot();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async ()=>{
     try {
@@ -838,7 +846,7 @@ function renderManage(){
           <button class="icon-btn" data-act="edit-dish" data-id="${d.id}">✏️</button>
           <button class="icon-btn del" data-act="del-dish" data-id="${d.id}">🗑</button>
           <span class="drag-handle">≡</span>
-        </div>`).join("") + `<div class="sync-row"><button class="btn primary sm block" data-act="confirm-sync">✓ 确定同步</button></div></div>`;
+        </div>`).join("") + `</div>`;
     });
     const orphan = S.dishes.filter(d=> !catOf(d.cat));
     if (orphan.length){
@@ -937,6 +945,7 @@ function setupSortables(){
       S.dishes = S.dishes.map(d=> set.has(d.id) ? ordered[i++] : d);
       persist();
       toast("菜品顺序已保存");
+      publishMenu(true);
     });
   });
   const cm = $("#catManage");
@@ -945,6 +954,7 @@ function setupSortables(){
     S.categories = ids.map(id=> catOf(id)).filter(Boolean);
     persist();
     toast("分类顺序已保存");
+    publishMenu(true);
   });
 }
 
@@ -986,6 +996,7 @@ let editingDish = null;
 let pendingImg = null;
 let imgUploading = false;
 let settingsPubTimer = null;
+let dirty = false;
 
 function openDishEditor(id){
   const d = id ? dishOf(id) : null;
@@ -1249,9 +1260,11 @@ async function publishMenu(silent){
       });
     } catch(e){}
     S.publishedAt = publishedAt;
+    dirty = false;
+    updateSyncDot();
     // 固定分享链接（不带参数，打开即自动拉最新）
     S.shareLink = shareBase();
-    persist();
+    persist(false);
     const sl = $("#shareLink");
     if (sl) sl.value = S.shareLink;
     if (!silent) toast("发布成功，已同步 ✓");
@@ -1288,7 +1301,9 @@ async function syncMenuFromCloud(silent){
     S.sub = data.sub || S.sub;
     S.publishedAt = remoteAt;
     Object.keys(S.cart).forEach(id=>{ if (!dishOf(id)) delete S.cart[id]; });
-    persist();
+    dirty = false;
+    updateSyncDot();
+    persist(false);
     renderAll();
     fillSettings();
     if (!silent) toast("菜单已更新到最新版 ✓");
@@ -1725,6 +1740,8 @@ function setupPullRefresh(){
       hint.textContent = "正在同步…";
       hint.style.opacity = "1";
       try {
+        // 本地有未同步改动 → 先推上去，避免被云端旧版覆盖
+        if (dirty) await publishMenu(true);
         const changed = await syncMenuFromCloud(true);
         await syncOrders(false);
         renderAll();
