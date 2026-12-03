@@ -59,9 +59,10 @@ header{
 main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;}
 .page{display:none;padding-bottom:24px;}
 .page.active{display:block;}
+#page-home.active{height:100%;padding-bottom:0;}
 
 /* search */
-.search-wrap{padding:12px 12px 4px;}
+.search-wrap{padding:10px 12px 8px;position:sticky;top:0;background:#fff;z-index:6;}
 .search{
   display:flex;align-items:center;gap:8px;background:#fff;border-radius:12px;padding:9px 12px;
   box-shadow:0 1px 3px rgba(16,24,40,.05);
@@ -69,6 +70,42 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior
 .search svg{width:16px;height:16px;stroke:#b3b9c2;fill:none;stroke-width:2;stroke-linecap:round;flex:0 0 auto;}
 .search input{border:none;outline:none;flex:1;background:transparent;font-size:14px;}
 .search input::placeholder{color:#b3b9c2;}
+
+main.no-scroll{overflow:hidden;}
+
+/* ===== 左右分栏点菜 ===== */
+.home-wrap{display:flex;height:100%;}
+.cat-side{
+  flex:0 0 96px;width:96px;height:100%;overflow-y:auto;background:#f6f7f9;
+  padding:6px 0 20px;scrollbar-width:none;
+}
+.cat-side::-webkit-scrollbar{display:none;}
+.cat-item{
+  display:block;width:100%;text-align:left;padding:13px 8px 13px 13px;
+  font-size:13px;color:#5b6470;line-height:1.35;position:relative;background:transparent;
+  word-break:break-all;transition:.15s;
+}
+.cat-item .ce{font-size:14px;margin-right:3px;}
+.cat-item.on{background:#fff;color:var(--primary);font-weight:700;}
+.cat-item.on::before{content:"";position:absolute;left:0;top:50%;transform:translateY(-50%);width:3px;height:18px;background:var(--primary);border-radius:0 3px 3px 0;}
+
+.dish-side{flex:1;min-width:0;height:100%;overflow-y:auto;background:#fff;padding-bottom:24px;}
+.dish-list{display:block;}
+.dish-row{display:flex;gap:11px;padding:13px 12px;border-bottom:1px solid var(--line);}
+.dr-img{
+  width:84px;height:84px;border-radius:11px;overflow:hidden;flex:0 0 auto;position:relative;
+  background:linear-gradient(135deg,#fff4ea,#ffe6d2);display:flex;align-items:center;justify-content:center;font-size:28px;
+}
+.dr-img img{width:100%;height:100%;object-fit:cover;}
+.dr-main{flex:1;min-width:0;display:flex;flex-direction:column;}
+.dr-name{font-size:14.5px;font-weight:600;line-height:1.35;}
+.dr-desc{font-size:11.5px;color:var(--muted);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dr-foot{display:flex;align-items:center;justify-content:space-between;margin-top:auto;padding-top:8px;}
+.dish-row.out .dr-img{filter:grayscale(1) brightness(.92);}
+.dish-row.out .dr-name{color:#98a0aa;}
+.dr-tag{display:inline-block;font-size:10px;padding:2px 6px;border-radius:6px;margin-left:6px;vertical-align:middle;font-weight:600;}
+.dr-tag.hot{background:rgba(255,69,0,.1);color:#ff4500;}
+.dr-tag.sold{background:#eef0f3;color:#8a919b;}
 
 /* categories */
 .cats{
@@ -308,14 +345,18 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior
 <main id="main">
   <!-- 点菜 -->
   <section class="page active" id="page-home">
-    <div class="search-wrap">
-      <div class="search">
-        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="searchInput" placeholder="搜索菜品…">
+    <div class="home-wrap">
+      <aside class="cat-side" id="cats"></aside>
+      <div class="dish-side">
+        <div class="search-wrap">
+          <div class="search">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="searchInput" placeholder="搜索菜品…">
+          </div>
+        </div>
+        <div class="dish-list" id="dishGrid"></div>
       </div>
     </div>
-    <div class="cats" id="cats"></div>
-    <div class="grid" id="dishGrid"></div>
   </section>
 
   <!-- 购物车 -->
@@ -584,7 +625,8 @@ function switchTab(tab){
   document.querySelectorAll(".tab").forEach(t=>{
     t.classList.toggle("on", t.dataset.tab === tab);
   });
-  $("#main").scrollTop = 0;
+  const m = $("#main");
+  if (m){ m.classList.toggle("no-scroll", tab === "home"); m.scrollTop = 0; }
   if (tab === "set") fillSettings();
   if (tab === "cart") renderCart();
   if (tab === "orders"){ renderOrders(); syncOrders(false); }
@@ -594,46 +636,51 @@ function switchTab(tab){
 /* ================= 渲染：点菜 ================= */
 function renderCats(){
   const box = $("#cats");
-  let html = `<button class="cat ${curCat==='all'?'on':''}" data-act="cat" data-cat="all">🍽️ 全部</button>`;
-  S.categories.forEach(c=>{
-    html += `<button class="cat ${curCat===c.id?'on':''}" data-act="cat" data-cat="${c.id}">${esc(c.emoji||"")} ${esc(c.name)}</button>`;
-  });
-  box.innerHTML = html;
+  if (!S.categories.length){
+    box.innerHTML = `<div style="padding:18px 8px;font-size:12px;color:#9aa1ab;text-align:center;line-height:1.7">还没有分类<br>去管理里添加</div>`;
+    return;
+  }
+  if (!catOf(curCat)) curCat = S.categories[0].id;
+  box.innerHTML = S.categories.map(c=>`
+    <button class="cat-item ${curCat===c.id?'on':''}" data-act="cat" data-cat="${c.id}">
+      <span class="ce">${esc(c.emoji||"")}</span>${esc(c.name)}
+    </button>`).join("");
 }
 
-function dishCard(d){
+function dishRow(d){
   const c = catOf(d.cat);
   const qty = S.cart[d.id] || 0;
   const out = !!d.soldOut;
   const imgHtml = d.img
     ? `<img src="${d.img}" alt="${esc(d.name)}" loading="lazy">`
-    : `<span class="ph">${esc((c&&c.emoji)||"🍽️")}</span>`;
-  let badge = "";
-  if (out) badge = `<span class="sold-tag">售罄</span>`;
-  else if (d.hot) badge = `<span class="hot-tag">招牌</span>`;
-  let footHtml;
+    : `<span>${esc((c&&c.emoji)||"🍽️")}</span>`;
+  let tags = "";
+  if (out) tags = `<span class="dr-tag sold">售罄</span>`;
+  else if (d.hot) tags = `<span class="dr-tag hot">招牌</span>`;
+
+  let foot;
   if (out){
-    footHtml = `<div class="price" style="opacity:.4"><small>¥</small>${Number(d.price)||0}</div>
-                <button class="add-btn off" data-act="sold-hint">✕</button>`;
+    foot = `<div class="price" style="opacity:.4"><small>¥</small>${Number(d.price)||0}</div>
+            <button class="add-btn off" data-act="sold-hint">✕</button>`;
   } else if (qty > 0){
-    footHtml = `<div class="qty-in-card">
-               <button class="step-btn minus" data-act="dec" data-id="${d.id}">−</button>
-               <span>${qty}</span>
-               <button class="step-btn" data-act="inc" data-id="${d.id}">+</button>
-             </div>`;
+    foot = `<div class="price"><small>¥</small>${Number(d.price)||0}</div>
+            <div class="stepper">
+              <button class="step-btn minus" data-act="dec" data-id="${d.id}">−</button>
+              <span class="step-num">${qty}</span>
+              <button class="step-btn" data-act="inc" data-id="${d.id}">+</button>
+            </div>`;
   } else {
-    footHtml = `<button class="add-btn" data-act="inc" data-id="${d.id}">+</button>`;
+    foot = `<div class="price"><small>¥</small>${Number(d.price)||0}</div>
+            <button class="add-btn" data-act="inc" data-id="${d.id}">+</button>`;
   }
+
   return `
-  <div class="dish${out?' out':''}">
-    <div class="dish-img">${imgHtml}${badge}</div>
-    <div class="dish-body">
-      <div class="dish-name">${esc(d.name)}</div>
-      <div class="dish-desc">${esc(d.desc||"")}</div>
-      <div class="dish-foot">
-        <div class="price"><small>¥</small>${Number(d.price)||0}</div>
-        ${footHtml}
-      </div>
+  <div class="dish-row${out?' out':''}">
+    <div class="dr-img">${imgHtml}</div>
+    <div class="dr-main">
+      <div class="dr-name">${esc(d.name)}${tags}</div>
+      <div class="dr-desc">${esc(d.desc||"")}</div>
+      <div class="dr-foot">${foot}</div>
     </div>
   </div>`;
 }
@@ -641,18 +688,23 @@ function dishCard(d){
 function renderDishes(){
   const grid = $("#dishGrid");
   const kw = searchKw.trim().toLowerCase();
-  let list = S.dishes.slice();
-  if (curCat !== "all") list = list.filter(d=> d.cat === curCat);
-  if (kw) list = list.filter(d=> (d.name||"").toLowerCase().includes(kw) || (d.desc||"").toLowerCase().includes(kw));
+  let list;
+  if (kw){
+    list = S.dishes.filter(d=> (d.name||"").toLowerCase().includes(kw) || (d.desc||"").toLowerCase().includes(kw));
+  } else if (curCat === "all"){
+    list = S.dishes.slice();
+  } else {
+    list = S.dishes.filter(d=> d.cat === curCat);
+  }
 
   if (!list.length){
-    grid.innerHTML = `<div class="empty" style="grid-column:1/-1">
+    grid.innerHTML = `<div class="empty">
       <span class="ico">🍳</span>
       ${kw ? "没有找到相关菜品" : "这个分类还没有菜品<br>去「管理」里添加吧"}
     </div>`;
     return;
   }
-  grid.innerHTML = list.map(dishCard).join("");
+  grid.innerHTML = list.map(dishRow).join("");
 }
 
 /* ================= 渲染：购物车 ================= */
@@ -835,6 +887,8 @@ function ask(title, text, okText){
 /* ================= 菜品编辑 ================= */
 let editingDish = null;
 let pendingImg = null;
+let imgUploading = false;
+let settingsPubTimer = null;
 
 function openDishEditor(id){
   const d = id ? dishOf(id) : null;
@@ -925,6 +979,7 @@ function compressToBlob(file, maxW, quality){
 }
 
 function saveDishFromEditor(){
+  if (imgUploading){ toast("图片还在上传，请稍等一下"); return; }
   const name = ($("#edName").value || "").trim();
   const price = parseFloat($("#edPrice").value || "0");
   const cat = $("#edCat").value;
@@ -944,6 +999,7 @@ function saveDishFromEditor(){
   persist();
   closeSheet();
   renderAll();
+  publishMenu(true);
 }
 
 /* ================= 结算 ================= */
@@ -1104,7 +1160,7 @@ async function publishMenu(silent){
     if (!silent) toast("发布成功，已同步 ✓");
     return true;
   } catch(e){
-    if (!silent) toast("发布失败：" + e.message);
+    toast(silent ? "自动同步失败，请检查网络" : ("发布失败：" + e.message));
     return false;
   }
 }
@@ -1248,6 +1304,7 @@ document.addEventListener("click", async (e)=>{
     case "cat":
       curCat = el.dataset.cat;
       renderCats(); renderDishes();
+      { const ds = document.querySelector(".dish-side"); if (ds) ds.scrollTop = 0; }
       break;
 
     case "inc": {
@@ -1302,6 +1359,7 @@ document.addEventListener("click", async (e)=>{
         delete S.cart[id];
         persist(); renderAll();
         toast("已删除");
+        publishMenu(true);
       }
       break;
     }
@@ -1338,6 +1396,7 @@ document.addEventListener("click", async (e)=>{
       S.categories.push({ id: uid("c"), name, emoji });
       persist(); closeSheet(); renderAll();
       toast("已添加分类");
+      publishMenu(true);
       break;
     }
     case "del-cat": {
@@ -1349,6 +1408,7 @@ document.addEventListener("click", async (e)=>{
         S.categories = S.categories.filter(x=> x.id !== id);
         persist(); renderAll();
         toast("已删除");
+        publishMenu(true);
       }
       break;
     }
@@ -1415,6 +1475,7 @@ $("#fileInput").addEventListener("change", async (e)=>{
   if (!f) return;
   if (!f.type.startsWith("image/")){ toast("请选择图片文件"); return; }
   toast("正在处理图片…");
+  imgUploading = true;
   try {
     const blob = await compressToBlob(f, 760, 0.78);
     let imgUrl = "";
@@ -1431,6 +1492,8 @@ $("#fileInput").addEventListener("change", async (e)=>{
     if (imgUrl.indexOf("data:") !== 0) toast("图片已上传云端 ✓");
   } catch(err){
     toast("图片处理失败，换一张试试");
+  } finally {
+    imgUploading = false;
   }
 });
 
@@ -1463,6 +1526,8 @@ $("#importInput").addEventListener("change", (e)=>{
     if (id === "setShop"){ S.shop = el.value; $("#shopTitle").textContent = "🍽️ " + (S.shop || "我的菜单"); }
     else if (id === "setSub"){ S.sub = el.value; $("#shopSub").textContent = S.sub; }
     persist();
+    clearTimeout(settingsPubTimer);
+    settingsPubTimer = setTimeout(()=> publishMenu(true), 1500);
   });
 });
 
@@ -1505,9 +1570,25 @@ function renderAll(){
   // 下拉刷新
   try { setupPullRefresh(); } catch(e){}
 
+  // 实时监听菜单更新
+  try { setupMenuWatch(); } catch(e){}
+
   // 生成桌面图标（添加到主屏幕时更美观）
   try { setupIcon(); } catch(e){}
 })();
+
+function setupMenuWatch(){
+  try {
+    if (!window.EventSource) return;
+    const es = new EventSource(NTFY.base + "/" + NTFY.menuTopic + "/sse");
+    es.onmessage = (e)=>{
+      try {
+        const ev = JSON.parse(e.data);
+        if (ev && ev.event === "message") syncMenuFromCloud(true);
+      } catch(err){}
+    };
+  } catch(e){}
+}
 
 function setupPullRefresh(){
   const el = $("#main");
