@@ -1038,7 +1038,7 @@ function rpCard(d){
 
 function showRandomPick(){
   if (!S.dishes.length){ toast("菜单里还没有菜，先去添加吧"); return; }
-  const d1 = pickRandomByKeywords(["炒荤","荤菜","肉"], []);
+  const d1 = pickRandomByKeywords(["炒素","素菜"], []);
   const d2 = pickRandomByKeywords(["炒素","素菜","烧菜","凉菜","干锅","水煮","蒸菜"], d1?[d1.id]:[]);
   randomPicked = [d1, d2].filter(Boolean);
   if (!randomPicked.length){ toast("没有可选的菜（可能都售罄了）"); return; }
@@ -1327,7 +1327,7 @@ function shareBase(){
 }
 
 async function publishMenu(silent){
-  if (!S.dishes.length){ toast("菜单还是空的，先加点菜吧"); return; }
+  if (!S.dishes.length){ toast("菜单还是空的，先加点菜吧"); return false; }
   if (!silent) toast("正在发布…");
   setSyncState("syncing");
   try {
@@ -1368,6 +1368,8 @@ async function publishMenu(silent){
 }
 
 async function syncMenuFromCloud(silent){
+  // 本地有未同步改动时，不自动覆盖（防止丢掉刚编辑的内容）
+  if (dirty && silent) return false;
   try {
     const r = await fetch(NTFY.base + "/" + NTFY.menuTopic + "/json?poll=1&since=all", { cache: "no-store" });
     if (!r.ok) return false;
@@ -1842,11 +1844,12 @@ function setupPullRefresh(){
       hint.style.opacity = "1";
       try {
         // 本地有未同步改动 → 先推上去，避免被云端旧版覆盖
-        if (dirty) await publishMenu(true);
-        const changed = await syncMenuFromCloud(true);
+        let ok = true, changed = false;
+        if (dirty) ok = await publishMenu(true);
+        if (ok) changed = await syncMenuFromCloud(true);
         await syncOrders(false);
         renderAll();
-        toast(changed ? "菜单已更新 ✓" : "已是最新");
+        toast(!ok ? "同步失败，请检查网络" : (changed ? "菜单已更新 ✓" : "已是最新"));
       } catch(e){
         toast("同步失败，请检查网络");
       }
