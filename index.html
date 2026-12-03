@@ -1014,11 +1014,11 @@ function fillSettings(){
 /* ================= 随机点菜 ================= */
 let randomPicked = [];
 
-function pickRandomByKeywords(kws, excludeIds){
+function pickRandomByKeywords(kws, excludeIds, strict){
   const cats = S.categories.filter(c => kws.some(k => (c.name||"").includes(k)));
   const catIds = new Set(cats.map(c=>c.id));
   let pool = S.dishes.filter(d => !d.soldOut && !excludeIds.includes(d.id) && catIds.has(d.cat));
-  if (!pool.length) pool = S.dishes.filter(d => !d.soldOut && !excludeIds.includes(d.id));
+  if (!pool.length && !strict) pool = S.dishes.filter(d => !d.soldOut && !excludeIds.includes(d.id));
   if (!pool.length) return null;
   return pool[Math.floor(Math.random()*pool.length)];
 }
@@ -1038,8 +1038,8 @@ function rpCard(d){
 
 function showRandomPick(){
   if (!S.dishes.length){ toast("菜单里还没有菜，先去添加吧"); return; }
-  const d1 = pickRandomByKeywords(["炒素","素菜"], []);
-  const d2 = pickRandomByKeywords(["炒素","素菜","烧菜","凉菜","干锅","水煮","蒸菜"], d1?[d1.id]:[]);
+  const d1 = pickRandomByKeywords(["素"], [], true);
+  const d2 = pickRandomByKeywords(["素","烧菜","凉菜","干锅","水煮","蒸"], d1?[d1.id]:[]);
   randomPicked = [d1, d2].filter(Boolean);
   if (!randomPicked.length){ toast("没有可选的菜（可能都售罄了）"); return; }
   openSheet(`
