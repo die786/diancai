@@ -237,8 +237,13 @@ main.no-scroll{overflow:hidden;}
 .drag-handle{flex:0 0 auto;padding:6px 3px;color:#c2c8d0;font-size:15px;letter-spacing:1px;touch-action:none;user-select:none;cursor:grab;}
 .dragging{opacity:.72;background:#fff8f2;box-shadow:0 6px 18px rgba(0,0,0,.14);border-radius:10px;}
 .sort-hint{font-size:11.5px;color:var(--muted);padding:0 14px 12px;line-height:1.7;}
-.sync-dot{display:inline-block;margin-top:5px;font-size:10.5px;color:#ff8a3d;background:rgba(255,138,61,.13);padding:2px 8px;border-radius:8px;font-weight:600;}
-.sync-dot.done{color:#0aa06e;background:rgba(10,160,110,.12);}
+.sync-dot{
+  position:fixed;left:50%;transform:translateX(-50%);top:82px;z-index:60;
+  display:inline-block;font-size:12px;padding:6px 16px;border-radius:20px;
+  color:#fff;background:#e8453c;box-shadow:0 4px 14px rgba(232,69,60,.32);
+  font-weight:600;white-space:nowrap;letter-spacing:.3px;
+}
+.sync-dot.done{background:#0aa06e;box-shadow:0 4px 14px rgba(10,160,110,.3);}
 .sync-dot[hidden]{display:none;}
 .sec{padding:14px 12px 0;}
 .sec-title{font-size:13px;font-weight:700;color:#5b6470;margin:0 2px 10px;display:flex;align-items:center;justify-content:space-between;}
