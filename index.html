@@ -70,6 +70,25 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior
 .search svg{width:16px;height:16px;stroke:#b3b9c2;fill:none;stroke-width:2;stroke-linecap:round;flex:0 0 auto;}
 .search input{border:none;outline:none;flex:1;background:transparent;font-size:14px;}
 .search input::placeholder{color:#b3b9c2;}
+.search-row{display:flex;align-items:center;gap:8px;}
+.search-row .search{flex:1;min-width:0;}
+.dice-btn{
+  flex:0 0 auto;width:40px;height:40px;border-radius:12px;
+  background:linear-gradient(135deg,#ff8a3d,#ff6b2c);color:#fff;font-size:18px;
+  display:flex;align-items:center;justify-content:center;
+  box-shadow:0 3px 10px rgba(255,107,44,.28);
+}
+.dice-btn:active{transform:scale(.94);}
+
+.rp-list{display:flex;flex-direction:column;gap:10px;margin:12px 0 16px;}
+.rp-card{display:flex;gap:12px;align-items:center;background:#fafbfc;border-radius:14px;padding:10px;}
+.rp-img{width:72px;height:72px;border-radius:11px;overflow:hidden;background:linear-gradient(135deg,#fff4ea,#ffe6d2);display:flex;align-items:center;justify-content:center;font-size:26px;flex:0 0 auto;}
+.rp-img img{width:100%;height:100%;object-fit:cover;}
+.rp-info{flex:1;min-width:0;}
+.rp-label{font-size:11px;color:#ff6b2c;font-weight:600;background:rgba(255,107,44,.1);display:inline-block;padding:2px 7px;border-radius:6px;margin-bottom:4px;}
+.rp-name{font-size:15px;font-weight:600;}
+.rp-price{font-size:13px;color:#ff6b2c;font-weight:700;margin-top:3px;}
+.rp-empty{padding:20px;text-align:center;color:var(--muted);font-size:13px;}
 
 main.no-scroll{overflow:hidden;}
 
@@ -366,9 +385,12 @@ main.no-scroll{overflow:hidden;}
       <aside class="cat-side" id="cats"></aside>
       <div class="dish-side">
         <div class="search-wrap">
-          <div class="search">
-            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input id="searchInput" placeholder="搜索菜品…">
+          <div class="search-row">
+            <div class="search">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="searchInput" placeholder="搜索菜品…">
+            </div>
+            <button class="dice-btn" data-act="random-pick" title="随机点菜">🎲</button>
           </div>
         </div>
         <div class="dish-list" id="dishGrid"></div>
@@ -614,7 +636,11 @@ function setSyncState(state){
 }
 
 function persist(markDirty){
-  if (markDirty !== false){ dirty = true; setSyncState("dirty"); }
+  if (markDirty !== false){
+    const sig = menuSignature();
+    if (lastSig === null) lastSig = sig;
+    if (sig !== lastSig){ lastSig = sig; dirty = true; setSyncState("dirty"); }
+  }
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async ()=>{
     try {
@@ -985,6 +1011,48 @@ function fillSettings(){
   $("#shopSub").textContent = S.sub || "";
 }
 
+/* ================= 随机点菜 ================= */
+let randomPicked = [];
+
+function pickRandomByKeywords(kws, excludeIds){
+  const cats = S.categories.filter(c => kws.some(k => (c.name||"").includes(k)));
+  const catIds = new Set(cats.map(c=>c.id));
+  let pool = S.dishes.filter(d => !d.soldOut && !excludeIds.includes(d.id) && catIds.has(d.cat));
+  if (!pool.length) pool = S.dishes.filter(d => !d.soldOut && !excludeIds.includes(d.id));
+  if (!pool.length) return null;
+  return pool[Math.floor(Math.random()*pool.length)];
+}
+
+function rpCard(d){
+  if (!d) return `<div class="rp-card"><div class="rp-empty">这个分类里没有可选的菜</div></div>`;
+  const c = catOf(d.cat);
+  return `<div class="rp-card">
+    <div class="rp-img">${d.img?`<img src="${d.img}" alt="">`:"🍽️"}</div>
+    <div class="rp-info">
+      <div class="rp-label">${esc(((c&&c.emoji)||"") + " " + ((c&&c.name)||"随机"))}</div>
+      <div class="rp-name">${esc(d.name)}</div>
+      <div class="rp-price">¥${Number(d.price)||0}</div>
+    </div>
+  </div>`;
+}
+
+function showRandomPick(){
+  if (!S.dishes.length){ toast("菜单里还没有菜，先去添加吧"); return; }
+  const d1 = pickRandomByKeywords(["炒荤","荤菜","肉"], []);
+  const d2 = pickRandomByKeywords(["炒素","素菜","烧菜","凉菜","干锅","水煮","蒸菜"], d1?[d1.id]:[]);
+  randomPicked = [d1, d2].filter(Boolean);
+  if (!randomPicked.length){ toast("没有可选的菜（可能都售罄了）"); return; }
+  openSheet(`
+    <h3>🎲 今天吃这个</h3>
+    <p class="muted">随机帮你选了两道菜</p>
+    <div class="rp-list">${rpCard(d1)}${rpCard(d2)}</div>
+    <div class="row">
+      <button class="btn ghost" data-act="random-again">🎲 换一批</button>
+      <button class="btn primary" data-act="random-add">加入购物车</button>
+    </div>
+  `);
+}
+
 /* ================= 弹窗 ================= */
 let askResolve = null;
 function openSheet(html){
@@ -1014,6 +1082,10 @@ let pendingImg = null;
 let imgUploading = false;
 let settingsPubTimer = null;
 let dirty = false;
+let lastSig = null;
+function menuSignature(){
+  return JSON.stringify({ s: S.shop, u: S.sub, c: S.categories, d: S.dishes });
+}
 
 function openDishEditor(id){
   const d = id ? dishOf(id) : null;
@@ -1279,6 +1351,7 @@ async function publishMenu(silent){
     } catch(e){}
     S.publishedAt = publishedAt;
     dirty = false;
+    lastSig = menuSignature();
     setSyncState("done");
     // 固定分享链接（不带参数，打开即自动拉最新）
     S.shareLink = shareBase();
@@ -1321,6 +1394,7 @@ async function syncMenuFromCloud(silent){
     S.publishedAt = remoteAt;
     Object.keys(S.cart).forEach(id=>{ if (!dishOf(id)) delete S.cart[id]; });
     dirty = false;
+    lastSig = menuSignature();
     setSyncState("");
     persist(false);
     renderAll();
@@ -1438,6 +1512,13 @@ document.addEventListener("click", async (e)=>{
       { const ds = document.querySelector(".dish-side"); if (ds) ds.scrollTop = 0; }
       break;
 
+    case "random-pick": showRandomPick(); break;
+    case "random-again": showRandomPick(); break;
+    case "random-add":
+      randomPicked.forEach(d=>{ S.cart[d.id] = (S.cart[d.id]||0) + 1; });
+      persist(false); renderAll(); closeSheet();
+      toast("已加入购物车");
+      break;
     case "inc": {
       const id = el.dataset.id;
       const dd = dishOf(id);
@@ -1694,6 +1775,7 @@ function renderAll(){
 
   renderAll();
   switchTab("home");
+  lastSig = menuSignature();
   if (loadedShare) setTimeout(()=> toast("已加载分享菜单，可直接点菜"), 400);
 
   // 后台自动同步云端最新菜单
