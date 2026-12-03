@@ -432,7 +432,10 @@ main.no-scroll{overflow:hidden;}
       <div class="sec" style="padding-top:0">
         <div class="sec-title">
           <span>全部菜品</span>
-          <button class="btn primary sm" data-act="new-dish">＋ 新增菜品</button>
+          <div style="display:flex;gap:8px">
+            <button class="btn ghost sm" data-act="clear-sold">清除月售</button>
+            <button class="btn primary sm" data-act="new-dish">＋ 新增菜品</button>
+          </div>
         </div>
         <div id="manageDishList"></div>
       </div>
@@ -1617,6 +1620,16 @@ document.addEventListener("click", async (e)=>{
       persist(); closeSheet(); renderAll();
       toast("已添加分类");
       publishMenu(true);
+      break;
+    }
+    case "clear-sold": {
+      const ok = await ask("清除月售", "所有菜品的月售会全部归零，确定吗？", "清除");
+      if (ok){
+        S.dishes.forEach(d=> { d.sold = 0; });
+        persist(); renderAll();
+        toast("月售已清零");
+        publishMenu(true);
+      }
       break;
     }
     case "del-cat": {
