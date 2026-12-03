@@ -321,7 +321,10 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior
   <section class="page" id="page-orders">
     <div class="sec-title" style="padding:16px 14px 8px">
       <span>我的订单</span>
-      <span id="orderCount" style="color:var(--muted);font-weight:400;font-size:12px"></span>
+      <span style="display:flex;align-items:center;gap:8px">
+        <span id="orderCount" style="color:var(--muted);font-weight:400;font-size:12px"></span>
+        <button class="btn ghost sm" data-act="sync-orders">🔄 刷新</button>
+      </span>
     </div>
     <div id="orderList"></div>
   </section>
@@ -466,6 +469,7 @@ function defaultState(){
     ],
     cart: {},
     orders: [],
+    deletedOrders: [],
     cloud: {key:"", bin:""},
     seq: 1
   };
@@ -511,6 +515,7 @@ async function loadState(){
   // 兼容旧数据
   if (!S.cart) S.cart = {};
   if (!S.orders) S.orders = [];
+  if (!Array.isArray(S.deletedOrders)) S.deletedOrders = [];
   if (!S.cloud) S.cloud = {key:"", bin:""};
   if (typeof S.shareLink !== "string") S.shareLink = "";
   if (typeof S.seq !== "number") S.seq = 1;
@@ -565,7 +570,7 @@ function switchTab(tab){
   $("#main").scrollTop = 0;
   if (tab === "set") fillSettings();
   if (tab === "cart") renderCart();
-  if (tab === "orders") renderOrders();
+  if (tab === "orders"){ renderOrders(); syncOrders(false); }
   if (tab === "manage") renderManage();
 }
 
@@ -695,7 +700,7 @@ function renderOrders(){
     <div class="order">
       <div class="od-head">
         <div>
-          <div class="od-no">${esc(o.no)}</div>
+          <div class="od-no">${esc(o.no)}${o.fromRemote?' <span style="font-size:10px;color:#2563eb;background:#e8f0ff;padding:2px 6px;border-radius:6px;vertical-align:middle;font-weight:600">家人</span>':''}</div>
           <div class="od-time">${esc(o.timeStr)}</div>
         </div>
         <span class="od-status">${esc(o.status||"已下单")}</span>
@@ -974,6 +979,7 @@ function confirmOrder(){
   S.orders.unshift(order);
   S.cart = {};
   persist();
+  publishOrder(order);
   closeSheet();
   renderAll();
   switchTab("orders");
@@ -1085,6 +1091,51 @@ async function loadMenuFromLink(link){
   }
 }
 
+/* ================= 订单共享（实时通道） ================= */
+const NTFY = { base: "https://ntfy.sh", topic: "diancai_die786_k7p2x9" };
+
+async function publishOrder(order){
+  try{
+    await fetch(NTFY.base + "/" + NTFY.topic, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(order)
+    });
+  }catch(e){ /* 离线时忽略，本地订单仍保留 */ }
+}
+
+async function syncOrders(manual){
+  try{
+    const r = await fetch(NTFY.base + "/" + NTFY.topic + "/json?poll=1&since=all", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const txt = await r.text();
+    let added = 0;
+    txt.split("\n").forEach(line=>{
+      line = line.trim();
+      if (!line) return;
+      try{
+        const ev = JSON.parse(line);
+        if (!ev || ev.event !== "message" || !ev.message) return;
+        const o = JSON.parse(ev.message);
+        if (!o || !o.id || !o.no) return;
+        if (S.deletedOrders.indexOf(o.id) >= 0) return;
+        if (S.orders.some(x=> x.id === o.id)) return;
+        o.fromRemote = true;
+        S.orders.push(o);
+        added++;
+      }catch(e){}
+    });
+    if (added){
+      S.orders.sort((a,b)=> (b.ts||0) - (a.ts||0));
+      persist();
+      renderOrders();
+    }
+    if (manual) toast(added ? "同步到 " + added + " 个新订单" : "已是最新");
+  }catch(e){
+    if (manual) toast("同步失败：" + e.message);
+  }
+}
+
 /* ================= 导入导出 ================= */
 function exportData(){
   try {
@@ -1142,12 +1193,14 @@ document.addEventListener("click", async (e)=>{
       const ok = await ask("删除订单", `确定要删除订单「${o ? o.no : ""}」吗？删除后不可恢复。`, "删除");
       if (ok){
         S.orders = S.orders.filter(x=> x.id !== id);
+        if (S.deletedOrders.indexOf(id) < 0) S.deletedOrders.push(id);
         persist(); renderOrders();
         toast("已删除");
       }
       break;
     }
     case "copy-order": copyOrderText(el.dataset.id); break;
+    case "sync-orders": syncOrders(true); break;
 
     case "new-dish": openDishEditor(null); break;
     case "edit-dish": openDishEditor(el.dataset.id); break;
