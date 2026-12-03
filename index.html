@@ -894,7 +894,7 @@ function renderManage(){
     const orphan = S.dishes.filter(d=> !catOf(d.cat));
     if (orphan.length){
       html += `<div class="mcard">` + orphan.map(d=>`
-        <div class="mrow">
+        <div class="mrow" data-id="${d.id}">
           <div class="mi"><span>🍽️</span></div>
           <div class="mm"><div class="mt">${esc(d.name)}${d.soldOut?` <span style="color:#8a919b;font-size:10px">售罄</span>`:""}</div><div class="ms">${money(d.price)} · 未分类</div></div>
           <button class="icon-btn" data-act="toggle-sold" data-id="${d.id}" title="切换售罄">${d.soldOut?'🔴':'🟢'}</button>
