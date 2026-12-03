@@ -229,6 +229,15 @@ main.no-scroll{overflow:hidden;}
 .od-meta{font-size:12px;color:var(--muted);margin-top:6px;}
 
 /* ============ manage ============ */
+.cat-row{display:flex;align-items:center;gap:10px;padding:11px 14px;}
+.cat-row + .cat-row{border-top:1px solid var(--line);}
+.cat-row .ci{width:34px;height:34px;border-radius:9px;background:#f5f6f8;display:flex;align-items:center;justify-content:center;font-size:16px;flex:0 0 auto;}
+.cat-row .cn{flex:1;min-width:0;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.cat-row .cc{font-size:11.5px;color:var(--muted);flex:0 0 auto;}
+.drag-handle{flex:0 0 auto;padding:6px 3px;color:#c2c8d0;font-size:15px;letter-spacing:1px;touch-action:none;user-select:none;cursor:grab;}
+.dragging{opacity:.72;background:#fff8f2;box-shadow:0 6px 18px rgba(0,0,0,.14);border-radius:10px;}
+.sort-hint{font-size:11.5px;color:var(--muted);padding:0 14px 12px;line-height:1.7;}
+.sync-row{padding:10px 14px 12px;}
 .sec{padding:14px 12px 0;}
 .sec-title{font-size:13px;font-weight:700;color:#5b6470;margin:0 2px 10px;display:flex;align-items:center;justify-content:space-between;}
 .mcard{background:#fff;border-radius:16px;padding:6px 0;box-shadow:0 1px 4px rgba(16,24,40,.05);margin-bottom:12px;overflow:hidden;}
@@ -400,9 +409,10 @@ main.no-scroll{overflow:hidden;}
     </div>
     <div id="manageCat" style="display:none">
       <div class="sec" style="padding-top:0">
-        <div class="sec-title"><span>分类</span></div>
-        <div class="mcard"><div class="cat-manage" id="catManage"></div></div>
+        <div class="sec-title"><span>分类（长按拖动排序）</span></div>
+        <div class="mcard" id="catManage"></div>
         <button class="btn ghost block" data-act="add-cat">＋ 新增分类</button>
+        <button class="btn primary block" data-act="confirm-sync" style="margin-top:10px">✓ 确定同步</button>
       </div>
     </div>
   </section>
@@ -816,9 +826,9 @@ function renderManage(){
     S.categories.forEach(c=>{
       const ds = S.dishes.filter(d=> d.cat === c.id);
       if (!ds.length) return;
-      html += `<div class="sec-title" style="padding:10px 2px 6px;font-size:12px">${esc(c.emoji||"")} ${esc(c.name)} · ${ds.length}</div>`;
-      html += `<div class="mcard">` + ds.map(d=>`
-        <div class="mrow">
+      html += `<div class="sec-title" style="padding:10px 2px 6px;font-size:12px">${esc(c.emoji||"")} ${esc(c.name)} · ${ds.length}<span style="font-weight:400;color:var(--muted)">（长按拖动排序）</span></div>`;
+      html += `<div class="mcard" data-cat="${c.id}">` + ds.map(d=>`
+        <div class="mrow" data-id="${d.id}">
           <div class="mi">${d.img?`<img src="${d.img}" alt="">`:`<span>${esc(c.emoji||"🍽️")}</span>`}</div>
           <div class="mm">
             <div class="mt">${esc(d.name)}${d.hot?` <span style="color:#ff4d00;font-size:10px">招牌</span>`:""}${d.soldOut?` <span style="color:#8a919b;font-size:10px">售罄</span>`:""}</div>
@@ -827,7 +837,8 @@ function renderManage(){
           <button class="icon-btn" data-act="toggle-sold" data-id="${d.id}" title="切换售罄">${d.soldOut?'🔴':'🟢'}</button>
           <button class="icon-btn" data-act="edit-dish" data-id="${d.id}">✏️</button>
           <button class="icon-btn del" data-act="del-dish" data-id="${d.id}">🗑</button>
-        </div>`).join("") + `</div>`;
+          <span class="drag-handle">≡</span>
+        </div>`).join("") + `<div class="sync-row"><button class="btn primary sm block" data-act="confirm-sync">✓ 确定同步</button></div></div>`;
     });
     const orphan = S.dishes.filter(d=> !catOf(d.cat));
     if (orphan.length){
@@ -844,11 +855,97 @@ function renderManage(){
   }
 
   // 分类
-  $("#catManage").innerHTML = S.categories.map(c=>{
+  const cm = $("#catManage");
+  cm.innerHTML = S.categories.map(c=>{
     const n = S.dishes.filter(d=> d.cat === c.id).length;
-    return `<span class="chip-cat">${esc(c.emoji||"")} ${esc(c.name)} <small style="color:#9aa1ab">${n}</small>
-      <button class="x" data-act="del-cat" data-id="${c.id}">✕</button></span>`;
-  }).join("") || `<span style="color:var(--muted);font-size:12.5px">暂无分类</span>`;
+    return `<div class="cat-row" data-id="${c.id}">
+      <div class="ci">${esc(c.emoji||"🍽️")}</div>
+      <div class="cn">${esc(c.name)}</div>
+      <div class="cc">${n} 道</div>
+      <button class="icon-btn del" data-act="del-cat" data-id="${c.id}">🗑</button>
+      <span class="drag-handle">≡</span>
+    </div>`;
+  }).join("") || `<div style="padding:18px 14px;color:var(--muted);font-size:12.5px;text-align:center">暂无分类</div>`;
+
+  setupSortables();
+}
+
+/* ================= 拖动排序 ================= */
+function makeSortable(container, itemSel, onDone){
+  if (!container || container._sortable) return;
+  container._sortable = true;
+  let dragEl = null, active = false, timer = null, sx = 0, sy = 0;
+
+  container.addEventListener("pointerdown", (e)=>{
+    if (e.button && e.button !== 0) return;
+    const item = e.target.closest(itemSel);
+    if (!item) return;
+    if (e.target.closest("button,input,select,textarea")) return;
+    dragEl = item; sx = e.clientX; sy = e.clientY;
+    clearTimeout(timer);
+    timer = setTimeout(()=>{
+      active = true;
+      item.classList.add("dragging");
+      const m = $("#main"); if (m) m.classList.add("no-scroll");
+      if (navigator.vibrate) { try { navigator.vibrate(12); } catch(err){} }
+    }, 320);
+  });
+
+  container.addEventListener("pointermove", (e)=>{
+    if (!dragEl) return;
+    if (!active){
+      if (Math.abs(e.clientY - sy) > 8 || Math.abs(e.clientX - sx) > 8){
+        clearTimeout(timer); timer = null; dragEl = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    const y = e.clientY;
+    const sibs = Array.from(container.querySelectorAll(itemSel)).filter(x=> x !== dragEl);
+    for (const it of sibs){
+      const r = it.getBoundingClientRect();
+      if (y >= r.top && y <= r.bottom){
+        const dr = dragEl.getBoundingClientRect();
+        if (dr.top < r.top) container.insertBefore(dragEl, it.nextSibling);
+        else container.insertBefore(dragEl, it);
+        break;
+      }
+    }
+  }, { passive: false });
+
+  const finish = ()=>{
+    if (timer){ clearTimeout(timer); timer = null; }
+    const m = $("#main"); if (m) m.classList.remove("no-scroll");
+    if (active && dragEl){
+      dragEl.classList.remove("dragging");
+      if (onDone) onDone();
+    }
+    dragEl = null; active = false;
+  };
+  container.addEventListener("pointerup", finish);
+  container.addEventListener("pointercancel", finish);
+  container.addEventListener("pointerleave", ()=>{ if (active) finish(); else if (timer){ clearTimeout(timer); timer = null; dragEl = null; } });
+}
+
+function setupSortables(){
+  document.querySelectorAll("#manageDishList .mcard").forEach(card=>{
+    makeSortable(card, ".mrow", ()=>{
+      const ids = Array.from(card.querySelectorAll(".mrow")).map(x=> x.dataset.id);
+      const set = new Set(ids);
+      const ordered = ids.map(id=> dishOf(id)).filter(Boolean);
+      let i = 0;
+      S.dishes = S.dishes.map(d=> set.has(d.id) ? ordered[i++] : d);
+      persist();
+      toast("菜品顺序已保存");
+    });
+  });
+  const cm = $("#catManage");
+  if (cm) makeSortable(cm, ".cat-row", ()=>{
+    const ids = Array.from(cm.querySelectorAll(".cat-row")).map(x=> x.dataset.id);
+    S.categories = ids.map(id=> catOf(id)).filter(Boolean);
+    persist();
+    toast("分类顺序已保存");
+  });
 }
 
 /* ================= 设置 ================= */
@@ -1424,6 +1521,7 @@ document.addEventListener("click", async (e)=>{
       } else fallbackCopy(v, ()=>toast("链接已复制"));
       break;
     }
+    case "confirm-sync": publishMenu(false); break;
     case "pull-menu": syncMenuFromCloud(false); break;
     case "sold-hint": toast("这道菜今天卖完了"); break;
     case "toggle-sold": {
