@@ -1799,8 +1799,13 @@ function renderAll(){
   lastSig = menuSignature();
   if (loadedShare) setTimeout(()=> toast("已加载分享菜单，可直接点菜"), 400);
 
-  // 后台自动同步云端最新菜单
-  setTimeout(()=> syncMenuFromCloud(true), 800);
+  // 后台同步云端菜单；若云端指针已过期（ntfy 只保留 12 小时）则用本地数据自动恢复
+  setTimeout(async ()=>{
+    const got = await syncMenuFromCloud(true);
+    if (!S.dishes.length) return;
+    const age = Date.now() - (S.publishedAt || 0);
+    if (!got || age > 6 * 3600 * 1000) publishMenu(true);
+  }, 800);
 
   // 下拉刷新
   try { setupPullRefresh(); } catch(e){}
