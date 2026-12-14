@@ -466,6 +466,20 @@ main.no-scroll{overflow:hidden;}
 
       <div class="sec-title"><span>菜单分享 / 云同步</span></div>
       <div class="card">
+        <h4>☁️ GitHub 永久同步（推荐）</h4>
+        <p class="sub">启用后菜单永久保存在 GitHub 仓库，不会因为临时云空间过期而丢失。只需填一次 token。</p>
+        <div class="field" style="margin-bottom:0">
+          <label>GitHub Token</label>
+          <input id="ghToken" type="password" placeholder="粘贴 ghp_ 开头的 token（只填一次）">
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" data-act="save-gh">保存并启用</button>
+          <button class="btn ghost" data-act="clear-gh">关闭</button>
+        </div>
+        <div class="hint" id="ghStatus" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
         <h4>发布菜单，生成分享链接</h4>
         <p class="sub">发布后得到一个链接，发到桌面或发给朋友，打开就能看到你的菜单并直接点菜。每次改完菜单重新点一次「发布」即可。</p>
         <button class="btn primary block" data-act="publish">📤 发布菜单</button>
@@ -1012,6 +1026,20 @@ function fillSettings(){
   if (sl) sl.value = S.shareLink || shareBase();
   $("#shopTitle").textContent = "🍽️ " + (S.shop || "我的菜单");
   $("#shopSub").textContent = S.sub || "";
+  updateGhStatus();
+}
+
+function updateGhStatus(){
+  const el = $("#ghStatus");
+  if (!el) return;
+  const on = !!ghToken();
+  el.textContent = on ? "✅ 已启用：菜单永久保存在 GitHub，不会丢失" : "未启用：菜单存在临时云空间，超过 12 小时可能丢失";
+  el.style.color = on ? "#0aa06e" : "";
+  const inp = $("#ghToken");
+  if (inp){
+    inp.value = "";
+    inp.placeholder = on ? "已保存（如需更换请粘贴新 token）" : "粘贴 ghp_ 开头的 token（只填一次）";
+  }
 }
 
 /* ================= 随机点菜 ================= */
@@ -1335,29 +1363,96 @@ function shareBase(){
   return location.href.split("?")[0].split("#")[0];
 }
 
+/* ===== GitHub 永久存储 ===== */
+const GH = { owner: "die786", repo: "diancai", branch: "main", file: "menu.json" };
+const GH_TOKEN_KEY = "diancai_gh_token";
+
+function ghToken(){
+  try { return localStorage.getItem(GH_TOKEN_KEY) || ""; } catch(e){ return ""; }
+}
+function setGhToken(t){
+  try { t ? localStorage.setItem(GH_TOKEN_KEY, t) : localStorage.removeItem(GH_TOKEN_KEY); } catch(e){}
+}
+function b64utf8(str){
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  bytes.forEach(b=> { bin += String.fromCharCode(b); });
+  return btoa(bin);
+}
+
+async function ghFetchMenu(){
+  try {
+    const u = "https://raw.githubusercontent.com/" + GH.owner + "/" + GH.repo + "/" + GH.branch + "/" + GH.file + "?t=" + Date.now();
+    const r = await fetch(u, { cache: "no-store" });
+    if (!r.ok) return null;
+    const d = await r.json();
+    if (!d || !Array.isArray(d.dishes)) return null;
+    return d;
+  } catch(e){ return null; }
+}
+
+async function ghPutMenu(obj){
+  const token = ghToken();
+  if (!token) return false;
+  const api = "https://api.github.com/repos/" + GH.owner + "/" + GH.repo + "/contents/" + GH.file;
+  const hdr = { "Authorization": "token " + token, "Content-Type": "application/json" };
+  let sha = "";
+  try {
+    const r = await fetch(api + "?ref=" + GH.branch, { headers: hdr, cache: "no-store" });
+    if (r.ok){ const j = await r.json(); sha = j.sha || ""; }
+  } catch(e){}
+  const body = { message: "menu update " + new Date().toISOString(), content: b64utf8(JSON.stringify(obj)), branch: GH.branch };
+  if (sha) body.sha = sha;
+  try {
+    const r2 = await fetch(api, { method: "PUT", headers: hdr, body: JSON.stringify(body) });
+    return r2.ok;
+  } catch(e){ return false; }
+}
+
+function applyRemoteMenu(data){
+  S.categories = data.categories || S.categories;
+  S.dishes = data.dishes;
+  S.shop = data.shop || S.shop;
+  S.sub = data.sub || S.sub;
+  S.publishedAt = Number(data.publishedAt) || S.publishedAt;
+  Object.keys(S.cart).forEach(id=>{ if (!dishOf(id)) delete S.cart[id]; });
+  dirty = false;
+  lastSig = menuSignature();
+  setSyncState("");
+  persist(false);
+  renderAll();
+  fillSettings();
+}
+
 async function publishMenu(silent){
   if (!S.dishes.length){ toast("菜单还是空的，先加点菜吧"); return false; }
   if (!silent) toast("正在发布…");
   setSyncState("syncing");
+  const publishedAt = Date.now();
+  const data = { v: 1, shop: S.shop, sub: S.sub, categories: S.categories, dishes: S.dishes, publishedAt };
   try {
-    const publishedAt = Date.now();
-    const payload = JSON.stringify({
-      v: 1,
-      shop: S.shop,
-      sub: S.sub,
-      categories: S.categories,
-      dishes: S.dishes,
-      publishedAt
-    });
-    const blob = new Blob([payload], { type: "text/plain" });
-    const url = await uploadToCloud(blob, "menu_" + publishedAt + ".txt");
-    try {
-      await fetch(NTFY.base + "/" + NTFY.menuTopic, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: url
-      });
-    } catch(e){}
+    let ok = false;
+    if (ghToken()){
+      ok = await ghPutMenu(data);
+      if (ok){
+        // 发个短信号让其他设备来拉（数据本体在 GitHub，信号过期无妨）
+        try {
+          await fetch(NTFY.base + "/" + NTFY.menuTopic, {
+            method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: "gh"
+          });
+        } catch(e){}
+      }
+    }
+    if (!ok){
+      const blob = new Blob([JSON.stringify(data)], { type: "text/plain" });
+      const url = await uploadToCloud(blob, "menu_" + publishedAt + ".txt");
+      try {
+        await fetch(NTFY.base + "/" + NTFY.menuTopic, {
+          method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: url
+        });
+      } catch(e){}
+      ok = true;
+    }
     S.publishedAt = publishedAt;
     dirty = false;
     lastSig = menuSignature();
@@ -1367,7 +1462,7 @@ async function publishMenu(silent){
     persist(false);
     const sl = $("#shareLink");
     if (sl) sl.value = S.shareLink;
-    if (!silent) toast("发布成功，已同步 ✓");
+    if (!silent) toast(ghToken() ? "已保存到 GitHub ✓" : "发布成功，已同步 ✓");
     return true;
   } catch(e){
     toast(silent ? "自动同步失败，请检查网络" : ("发布失败：" + e.message));
@@ -1379,6 +1474,18 @@ async function publishMenu(silent){
 async function syncMenuFromCloud(silent){
   // 本地有未同步改动时，不自动覆盖（防止丢掉刚编辑的内容）
   if (dirty && silent) return false;
+  // 1) 优先 GitHub（永久存储）
+  const g = await ghFetchMenu();
+  if (g){
+    const remoteAt = Number(g.publishedAt) || 0;
+    if (remoteAt > (S.publishedAt || 0)){
+      applyRemoteMenu(g);
+      if (!silent) toast("菜单已更新到最新版 ✓");
+      return true;
+    }
+    return false;
+  }
+  // 2) 回退临时云空间
   try {
     const r = await fetch(NTFY.base + "/" + NTFY.menuTopic + "/json?poll=1&since=all", { cache: "no-store" });
     if (!r.ok) return false;
@@ -1398,18 +1505,7 @@ async function syncMenuFromCloud(silent){
     if (!data || !Array.isArray(data.dishes)) return false;
     const remoteAt = Number(data.publishedAt) || 0;
     if (remoteAt && remoteAt <= (S.publishedAt || 0)) return false;
-    S.categories = data.categories || S.categories;
-    S.dishes = data.dishes;
-    S.shop = data.shop || S.shop;
-    S.sub = data.sub || S.sub;
-    S.publishedAt = remoteAt;
-    Object.keys(S.cart).forEach(id=>{ if (!dishOf(id)) delete S.cart[id]; });
-    dirty = false;
-    lastSig = menuSignature();
-    setSyncState("");
-    persist(false);
-    renderAll();
-    fillSettings();
+    applyRemoteMenu(data);
     if (!silent) toast("菜单已更新到最新版 ✓");
     return true;
   } catch(e){
@@ -1622,6 +1718,33 @@ document.addEventListener("click", async (e)=>{
       publishMenu(true);
       break;
     }
+    case "save-gh": {
+      const inp = $("#ghToken");
+      const t = ((inp && inp.value) || "").trim();
+      if (!/^gh[pousr]_[A-Za-z0-9]{20,}$/.test(t)){ toast("token 格式不对，应该以 ghp_ 开头"); break; }
+      setGhToken(t);
+      toast("正在验证 token…");
+      const ok = await ghPutMenu({ v: 1, shop: S.shop, sub: S.sub, categories: S.categories, dishes: S.dishes, publishedAt: Date.now() });
+      if (ok){
+        S.publishedAt = Date.now();
+        dirty = false;
+        lastSig = menuSignature();
+        persist(false);
+        updateGhStatus();
+        toast("已启用 GitHub 永久同步 ✓");
+      } else {
+        setGhToken("");
+        updateGhStatus();
+        toast("验证失败：token 权限不足或网络问题");
+      }
+      break;
+    }
+    case "clear-gh": {
+      setGhToken("");
+      updateGhStatus();
+      toast("已关闭 GitHub 同步，将使用临时云空间");
+      break;
+    }
     case "clear-sold": {
       const ok = await ask("清除月售", "所有菜品的月售会全部归零，确定吗？", "清除");
       if (ok){
@@ -1803,6 +1926,7 @@ function renderAll(){
   setTimeout(async ()=>{
     const got = await syncMenuFromCloud(true);
     if (!S.dishes.length) return;
+    if (ghToken()) return; // GitHub 永久存储模式无需保活
     const age = Date.now() - (S.publishedAt || 0);
     if (!got || age > 6 * 3600 * 1000) publishMenu(true);
   }, 800);
