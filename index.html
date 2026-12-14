@@ -1380,7 +1380,29 @@ function b64utf8(str){
   return btoa(bin);
 }
 
+let lastGhFetch = 0;
 async function ghFetchMenu(){
+  // 1) GitHub API（实时，无 CDN 缓存）
+  if (Date.now() - lastGhFetch > 8000){
+    lastGhFetch = Date.now();
+    const ctrl = new AbortController();
+    const to = setTimeout(()=> { try { ctrl.abort(); } catch(e){} }, 6000);
+    try {
+      const r = await fetch("https://api.github.com/repos/" + GH.owner + "/" + GH.repo + "/contents/" + GH.file + "?ref=" + GH.branch + "&t=" + Date.now(), { cache: "no-store", signal: ctrl.signal });
+      if (r.ok){
+        const j = await r.json();
+        if (j && j.content){
+          const bin = atob(String(j.content).replace(/\s/g, ""));
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const d = JSON.parse(new TextDecoder().decode(bytes));
+          if (d && Array.isArray(d.dishes)){ clearTimeout(to); return d; }
+        }
+      }
+    } catch(e){}
+    clearTimeout(to);
+  }
+  // 2) 回退 raw CDN（可能有 5 分钟缓存）
   try {
     const u = "https://raw.githubusercontent.com/" + GH.owner + "/" + GH.repo + "/" + GH.branch + "/" + GH.file + "?t=" + Date.now();
     const r = await fetch(u, { cache: "no-store" });
@@ -1397,16 +1419,19 @@ async function ghPutMenu(obj){
   const api = "https://api.github.com/repos/" + GH.owner + "/" + GH.repo + "/contents/" + GH.file;
   const hdr = { "Authorization": "token " + token, "Content-Type": "application/json" };
   let sha = "";
+  const ctrl = new AbortController();
+  const to = setTimeout(()=> { try { ctrl.abort(); } catch(e){} }, 10000);
   try {
-    const r = await fetch(api + "?ref=" + GH.branch, { headers: hdr, cache: "no-store" });
+    const r = await fetch(api + "?ref=" + GH.branch, { headers: hdr, cache: "no-store", signal: ctrl.signal });
     if (r.ok){ const j = await r.json(); sha = j.sha || ""; }
   } catch(e){}
   const body = { message: "menu update " + new Date().toISOString(), content: b64utf8(JSON.stringify(obj)), branch: GH.branch };
   if (sha) body.sha = sha;
   try {
-    const r2 = await fetch(api, { method: "PUT", headers: hdr, body: JSON.stringify(body) });
+    const r2 = await fetch(api, { method: "PUT", headers: hdr, body: JSON.stringify(body), signal: ctrl.signal });
+    clearTimeout(to);
     return r2.ok;
-  } catch(e){ return false; }
+  } catch(e){ clearTimeout(to); return false; }
 }
 
 function applyRemoteMenu(data){
@@ -1990,18 +2015,23 @@ function setupPullRefresh(){
       busy = true;
       hint.textContent = "正在同步…";
       hint.style.opacity = "1";
+      // 提示很快收起，同步在后台继续，不阻塞界面
+      setTimeout(()=>{ hint.style.opacity = "0"; hint.style.transform = "translate(-50%, -12px)"; }, 600);
       try {
         // 本地有未同步改动 → 先推上去，避免被云端旧版覆盖
         let ok = true, changed = false;
         if (dirty) ok = await publishMenu(true);
         if (ok) changed = await syncMenuFromCloud(true);
-        await syncOrders(false);
+        syncOrders(false);
         renderAll();
-        toast(!ok ? "同步失败，请检查网络" : (changed ? "菜单已更新 ✓" : "已是最新"));
+        if (!ok) toast("同步失败，请检查网络");
+        else toast(changed ? "菜单已更新 ✓" : "已是最新 ✓");
       } catch(e){
         toast("同步失败，请检查网络");
       }
       busy = false;
+      dist = 0;
+      return;
     }
     dist = 0;
     hint.style.opacity = "0";
