@@ -1381,9 +1381,9 @@ function b64utf8(str){
 }
 
 let lastGhFetch = 0;
-async function ghFetchMenu(){
+async function ghFetchMenu(force){
   // 1) GitHub API（实时，无 CDN 缓存）
-  if (Date.now() - lastGhFetch > 8000){
+  if (force || Date.now() - lastGhFetch > 8000){
     lastGhFetch = Date.now();
     const ctrl = new AbortController();
     const to = setTimeout(()=> { try { ctrl.abort(); } catch(e){} }, 6000);
@@ -1496,11 +1496,11 @@ async function publishMenu(silent){
   }
 }
 
-async function syncMenuFromCloud(silent){
+async function syncMenuFromCloud(silent, force){
   // 本地有未同步改动时，不自动覆盖（防止丢掉刚编辑的内容）
   if (dirty && silent) return false;
   // 1) 优先 GitHub（永久存储）
-  const g = await ghFetchMenu();
+  const g = await ghFetchMenu(force);
   if (g){
     const remoteAt = Number(g.publishedAt) || 0;
     if (remoteAt > (S.publishedAt || 0)){
@@ -1756,6 +1756,12 @@ document.addEventListener("click", async (e)=>{
         lastSig = menuSignature();
         persist(false);
         updateGhStatus();
+        // 通知其他设备立即拉取
+        try {
+          await fetch(NTFY.base + "/" + NTFY.menuTopic, {
+            method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: "gh"
+          });
+        } catch(e){}
         toast("已启用 GitHub 永久同步 ✓");
       } else {
         setGhToken("");
@@ -1962,6 +1968,13 @@ function renderAll(){
   // 实时监听菜单更新
   try { setupMenuWatch(); } catch(e){}
 
+  // 从后台切回时立即同步
+  try {
+    document.addEventListener("visibilitychange", ()=>{
+      if (document.visibilityState === "visible") syncMenuFromCloud(true, true);
+    });
+  } catch(e){}
+
   // 生成桌面图标（添加到主屏幕时更美观）
   try { setupIcon(); } catch(e){}
 })();
@@ -1973,7 +1986,7 @@ function setupMenuWatch(){
     es.onmessage = (e)=>{
       try {
         const ev = JSON.parse(e.data);
-        if (ev && ev.event === "message") syncMenuFromCloud(true);
+        if (ev && ev.event === "message") syncMenuFromCloud(true, true);
       } catch(err){}
     };
   } catch(e){}
